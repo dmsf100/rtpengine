@@ -220,6 +220,7 @@ enum {
 #define MEDIA_FLAG_PUBLIC			(1LL << 38)
 #define MEDIA_FLAG_EXTMAP_SHORT			SHARED_FLAG_EXTMAP_SHORT
 #define MEDIA_FLAG_BUNDLE_ONLY			(1LL << 40)
+#define MEDIA_FLAG_FORCE_SSRC_REWRITE		(1LL << 41)
 
 /* struct call_monologue */
 #define ML_FLAG_REC_FORWARDING			(1LL << 16)
@@ -571,6 +572,10 @@ struct call_media {
 
 	atomic64		media_flags;
 	unsigned int		update_iter;
+
+	/* Pinned SSRC values for force-ssrc-rewrite functionality */
+	uint32_t		pinned_ssrc_out;		/* Consistent outbound SSRC when force_ssrc_rewrite is enabled */
+	bool			ssrc_pinned;			/* Whether outbound SSRC has been pinned */
 };
 
 TYPED_GPTRARRAY(medias_arr, struct call_media)

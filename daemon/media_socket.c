@@ -1880,7 +1880,7 @@ static const char *kernelize_one(kernelize_state *s,
 
 	}
 
-	if (MEDIA_ISSET(media, ECHO) || sink_handler->attrs.transcoding)
+	if (MEDIA_ISSET(media, ECHO) || sink_handler->attrs.transcoding || MEDIA_ISSET(media, FORCE_SSRC_REWRITE))
 		redi->output.ssrc_subst = 1;
 
 	// XXX nested lock, avoid possible deadlock. should be reworked not to
@@ -1906,8 +1906,12 @@ static const char *kernelize_one(kernelize_state *s,
 			redi->output.seq_offset[u] = se->seq_diff;
 			redi->output.ssrc_stats[u] = se->stats;
 
-			if (redi->output.ssrc_subst && s->ssrc[u])
-				redi->output.ssrc_out[u] = htonl(s->ssrc[u]->ssrc_map_out);
+			if (redi->output.ssrc_subst && s->ssrc[u]) {
+				if (MEDIA_ISSET(media, FORCE_SSRC_REWRITE) && sink->media->ssrc_pinned)
+					redi->output.ssrc_out[u] = htonl(sink->media->pinned_ssrc_out);
+				else
+					redi->output.ssrc_out[u] = htonl(s->ssrc[u]->ssrc_map_out);
+			}
 
 			u++;
 		}
@@ -2647,9 +2651,17 @@ static const char *__stream_ssrc_inout(struct packet_stream *ps, uint32_t ssrc,
 	struct ssrc_entry_call *se = first ?: get_ssrc_full(ssrc, ssrc_hash, &created);
 
 	if (created) {
-		ret = "SSRC changed";
-		ilog(LOG_DEBUG, "New %s SSRC for: %s%s:%d SSRC: %x%s", label,
-			      FMT_M(sockaddr_print_buf(&ps->endpoint.address), ps->endpoint.port, ssrc));
+		// For force_ssrc_rewrite, don't unkernelize on SSRC changes since kernel handles substitution
+		if (ps && ps->media && MEDIA_ISSET(ps->media, FORCE_SSRC_REWRITE)) {
+			ret = NULL; // Don't unkernelize
+			ilog(LOG_DEBUG, "New %s SSRC for: %s%s:%d SSRC: %x%s (will use pinned SSRC %s%x%s)", label,
+				      FMT_M(sockaddr_print_buf(&ps->endpoint.address), ps->endpoint.port, ssrc),
+				      FMT_M(ps->media->pinned_ssrc_out));
+		} else {
+			ret = "SSRC changed";
+			ilog(LOG_DEBUG, "New %s SSRC for: %s%s:%d SSRC: %x%s", label,
+				      FMT_M(sockaddr_print_buf(&ps->endpoint.address), ps->endpoint.port, ssrc));
+		}
 	}
 
 	// extract and hold entry
@@ -2657,10 +2669,35 @@ static const char *__stream_ssrc_inout(struct packet_stream *ps, uint32_t ssrc,
 	*output = se;
 
 	// reverse SSRC mapping
-	if (!output_ssrc)
-		(*output)->ssrc_map_out = ssrc;
-	else
-		(*output)->ssrc_map_out = output_ssrc;
+	if (!output_ssrc) {
+		// Check if we need to pin SSRC for force_ssrc_rewrite
+		if (ps && ps->media && MEDIA_ISSET(ps->media, FORCE_SSRC_REWRITE)) {
+			// Pin the outbound SSRC to ensure consistency across SSRC changes
+			if (!ps->media->ssrc_pinned) {
+				ps->media->pinned_ssrc_out = (*output)->ssrc_map_out;
+				ps->media->ssrc_pinned = true;
+				ilog(LOG_DEBUG, "Pinning outbound SSRC %s%x%s for media with force-ssrc-rewrite",
+					FMT_M(ps->media->pinned_ssrc_out));
+			}
+			(*output)->ssrc_map_out = ps->media->pinned_ssrc_out;
+		} else {
+			(*output)->ssrc_map_out = ssrc;
+		}
+	} else {
+		// Check if we need to pin SSRC for force_ssrc_rewrite
+		if (ps && ps->media && MEDIA_ISSET(ps->media, FORCE_SSRC_REWRITE)) {
+			// Pin the outbound SSRC to ensure consistency across SSRC changes
+			if (!ps->media->ssrc_pinned) {
+				ps->media->pinned_ssrc_out = output_ssrc;
+				ps->media->ssrc_pinned = true;
+				ilog(LOG_DEBUG, "Pinning outbound SSRC %s%x%s for media with force-ssrc-rewrite",
+					FMT_M(ps->media->pinned_ssrc_out));
+			}
+			(*output)->ssrc_map_out = ps->media->pinned_ssrc_out;
+		} else {
+			(*output)->ssrc_map_out = output_ssrc;
+		}
+	}
 
 	return ret;
 }
@@ -3034,14 +3071,26 @@ static void media_packet_rtp_out(struct packet_handler_ctx *phc, struct sink_han
 	const char *unkern = NULL;
 
 	if (G_LIKELY(!phc->rtcp && phc->mp.rtp)) {
+		bool force_ssrc_change = sh->attrs.transcoding || MEDIA_ISSET(phc->mp.media, FORCE_SSRC_REWRITE);
+		if (MEDIA_ISSET(phc->mp.media, FORCE_SSRC_REWRITE))
+			ilog(LOG_DEBUG, "Force SSRC rewrite enabled for RTP packet: original SSRC %s%x%s, "
+				"pinned outbound SSRC %s%x%s",
+				FMT_M(ntohl(phc->mp.rtp->ssrc)),
+				FMT_M(phc->mp.media->pinned_ssrc_out));
 		unkern = __stream_ssrc_out(phc->out_srtp, phc->mp.rtp->ssrc, phc->mp.ssrc_in,
 				&phc->mp.ssrc_out, &phc->mp.media_out->ssrc_hash_out,
-				sh->attrs.transcoding ? true : false);
+				force_ssrc_change);
 	}
 	else if (phc->rtcp && phc->mp.rtcp) {
+		bool force_ssrc_change = sh->attrs.transcoding || MEDIA_ISSET(phc->mp.media, FORCE_SSRC_REWRITE);
+		if (MEDIA_ISSET(phc->mp.media, FORCE_SSRC_REWRITE))
+			ilog(LOG_DEBUG, "Force SSRC rewrite enabled for RTCP packet: original SSRC %s%x%s, "
+				"pinned outbound SSRC %s%x%s",
+				FMT_M(ntohl(phc->mp.rtcp->ssrc)),
+				FMT_M(phc->mp.media->pinned_ssrc_out));
 		unkern = __stream_ssrc_out(phc->out_srtp, phc->mp.rtcp->ssrc, phc->mp.ssrc_in,
 				&phc->mp.ssrc_out, &phc->mp.media_out->ssrc_hash_out,
-				sh->attrs.transcoding ? true : false);
+				force_ssrc_change);
 	}
 
 	if (unkern)

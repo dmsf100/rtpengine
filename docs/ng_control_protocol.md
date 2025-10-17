@@ -984,8 +984,34 @@ Spaces in each string may be replaced by hyphens.
 * `force transcoding`
 
 	This flag will force transcoding between channels. This provides a loss measurement
-	between the A-leg and B-leg. If this flag appears in the NG protocol, it will always be 
-	transcoded (for example, between codecs G722 and G722). 
+	between the A-leg and B-leg. If this flag appears in the NG protocol, it will always be
+	transcoded (for example, between codecs G722 and G722).
+
+* `force-ssrc-rewrite`
+
+	Forces *rtpengine* to always rewrite SSRC values in RTP and RTCP packets using a single,
+	consistent SSRC value per media stream, rather than passing through the original SSRC values.
+	This flag implements SSRC pinning - once the first packet establishes an outbound SSRC for
+	a media stream, all subsequent packets on that stream will use the same outbound SSRC
+	regardless of any inbound SSRC changes.
+
+	This isolates each call leg by ensuring that the receiving endpoint sees a completely
+	stable SSRC throughout the call, even when the sending endpoint changes its SSRC multiple
+	times mid-call (for example, due to codec changes, network handovers, or device switches).
+
+	This is particularly useful when dealing with SSRC-sensitive endpoints that experience
+	audio issues when SSRC values change during a call. The implementation prioritizes audio
+	continuity over perfect RTCP correlation between RTP and RTCP streams.
+
+	**Kernel Forwarding Compatibility**: This flag is fully compatible with kernel packet
+	forwarding. When enabled, the kernel module performs SSRC substitution directly using
+	the pinned SSRC values, maintaining high-performance packet processing without falling
+	back to userspace for SSRC rewriting operations.
+
+	Example behavior:
+	- UA-A sends packets with SSRC 0x12345678 → RTPEngine pins outbound SSRC 0xABCDEF00 → UA-B receives 0xABCDEF00
+	- UA-A changes to SSRC 0x87654321 → RTPEngine continues using pinned SSRC 0xABCDEF00 → UA-B still receives 0xABCDEF00
+	- UA-A changes again to SSRC 0x11111111 → RTPEngine continues using pinned SSRC 0xABCDEF00 → UA-B still receives 0xABCDEF00
 
 * `always transcode`
 

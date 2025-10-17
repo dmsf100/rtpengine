@@ -1093,6 +1093,10 @@ void call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 		case CSH_LOOKUP("force transcoding"):
 			out->force_transcoding = true;
 			break;
+		case CSH_LOOKUP("force-ssrc-rewrite"):
+		case CSH_LOOKUP("force ssrc rewrite"):
+			out->force_ssrc_rewrite = true;
+			break;
 		case CSH_LOOKUP("always-transcode"):
 		case CSH_LOOKUP("always transcode"):;
 			static const str str_all = STR_CONST("all");

@@ -2553,7 +2553,7 @@ static void codecs_offer(struct call_media *media, struct call_media *other_medi
 
 	// finally set up handlers again based on final results
 
-	codec_handlers_update(media, other_media, .flags = flags, .sp = sp, 
+	codec_handlers_update(media, other_media, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!(flags->allow_asymmetric_codecs),
 			.reset_transcoding = true);
 
@@ -3173,6 +3173,24 @@ static void media_set_echo_reverse(struct call_media *media, sdp_ng_flags *flags
 			MEDIA_CLEAR(media, ECHO);
 		case MEO_DEFAULT:
 			break;
+	}
+
+	if (flags->force_ssrc_rewrite) {
+		MEDIA_SET(other_media, FORCE_SSRC_REWRITE);
+		if (media)
+			MEDIA_SET(media, FORCE_SSRC_REWRITE);
+	} else {
+		// If flag is not set, clear any previous pinning
+		if (MEDIA_ISSET(other_media, FORCE_SSRC_REWRITE)) {
+			MEDIA_CLEAR(other_media, FORCE_SSRC_REWRITE);
+			other_media->ssrc_pinned = false;
+			other_media->pinned_ssrc_out = 0;
+		}
+		if (media && MEDIA_ISSET(media, FORCE_SSRC_REWRITE)) {
+			MEDIA_CLEAR(media, FORCE_SSRC_REWRITE);
+			media->ssrc_pinned = false;
+			media->pinned_ssrc_out = 0;
+		}
 	}
 }
 
